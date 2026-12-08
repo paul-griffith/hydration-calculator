@@ -34,8 +34,43 @@
 
         h1 {
             color: #333;
-            margin-bottom: 25px;
+            margin-bottom: 20px;
             font-size: 1.8em;
+        }
+
+        [hidden] {
+            display: none !important;
+        }
+
+        .tabs {
+            display: flex;
+            gap: 0;
+            margin: 0 auto 25px;
+            border: 2px solid #ccc;
+            border-radius: 6px;
+            overflow: hidden;
+            max-width: 320px;
+        }
+
+        .tabs button {
+            flex: 1;
+            padding: 10px 12px;
+            font-size: 1.1em;
+            font-family: inherit;
+            border: none;
+            background-color: #f4f4f4;
+            color: #555;
+            cursor: pointer;
+        }
+
+        .tabs button + button {
+            border-left: 2px solid #ccc;
+        }
+
+        .tabs button[aria-selected="true"] {
+            background-color: #ccc;
+            color: #333;
+            font-weight: bold;
         }
 
         label {
@@ -63,7 +98,7 @@
             margin: 0;
         }
 
-        #resultsTable {
+        .results {
             width: 100%;
             margin-top: 20px;
             border-collapse: collapse;
@@ -72,31 +107,50 @@
             table-layout: fixed;
         }
 
-        #resultsTable th, #resultsTable td {
+        .results th, .results td {
             padding: 12px 10px;
             border: 1px solid #ddd;
             text-align: left;
         }
 
-        #resultsTable th {
+        .results th {
             background-color: #ccc;
             color: #333;
             font-weight: bold;
             width: 33%;
         }
 
-        #resultsTable td {
+        .results td {
             text-align: right;
             text-overflow: ellipsis;
             overflow: hidden;
         }
 
-        #resultsTable tr:nth-child(even) {
+        .results td:first-child {
+            text-align: left;
+        }
+
+        .results tr:nth-child(even) {
             background-color: #e9e9e9;
         }
 
-        #resultsTable.visible {
+        .results.visible {
             display: table;
+        }
+
+        #neonateTable {
+            font-size: 1.2em;
+        }
+
+        #neonateTable td:first-child {
+            white-space: normal;
+            font-size: 0.85em;
+        }
+
+        .range {
+            display: block;
+            font-size: 0.75em;
+            color: #777;
         }
 
         @media (max-width: 600px) {
@@ -114,10 +168,10 @@
                 padding: 12px;
                 width: 90%;
             }
-            #resultsTable {
+            .results, #neonateTable {
                 font-size: 1.1em;
             }
-            #resultsTable th, #resultsTable td {
+            .results th, .results td {
                 padding: 10px 8px;
             }
         }
@@ -125,7 +179,7 @@
         .formula-display {
             font-size: 1em;
             color: #555;
-            margin-top: -15px;
+            margin-top: -10px;
             margin-bottom: 25px;
             font-style: italic;
         }
@@ -135,14 +189,22 @@
 <div class="container">
     <h1>Fluid Rate Calculator</h1>
 
-    <p class="formula-display">
+    <div class="tabs" role="tablist">
+        <button type="button" role="tab" id="tab-adult" data-tab="adult" aria-selected="true">Adult</button>
+        <button type="button" role="tab" id="tab-neonate" data-tab="neonate" aria-selected="false">Neonate</button>
+    </div>
+
+    <p class="formula-display" data-tab-panel="adult">
         (70 &times; kg<sup>0.75</sup>) + (20 &times; kg)
+    </p>
+    <p class="formula-display" data-tab-panel="neonate" hidden>
+        Interpolated from Mathews, <i>Veterinary Emergency + Critical Care</i>, p. 513
     </p>
 
     <label for="weightKg">Enter Weight (kg)</label>
-    <input type="number" id="weightKg" step="any" min="0" oninput="calculateFluids()">
+    <input type="number" id="weightKg" step="any" min="0" inputmode="decimal" autofocus oninput="calculateFluids()">
 
-    <table id="resultsTable">
+    <table id="adultTable" class="results" data-tab-panel="adult">
         <thead>
         <tr>
             <th>Rate Type</th>
@@ -168,11 +230,27 @@
         </tr>
         </tbody>
     </table>
+
+    <table id="neonateTable" class="results" data-tab-panel="neonate" hidden>
+        <thead>
+        <tr>
+            <th>Age</th>
+            <th>Fluid Rate (mL/Day)</th>
+            <th>Fluid Rate (mL/h)</th>
+        </tr>
+        </thead>
+        <tbody id="neonateBody"></tbody>
+    </table>
 </div>
 
 <script>
     const weightInput = document.getElementById('weightKg');
-    const resultsTable = document.getElementById('resultsTable');
+    const adultTable = document.getElementById('adultTable');
+    const neonateTable = document.getElementById('neonateTable');
+    const neonateBody = document.getElementById('neonateBody');
+
+    const TABS = ['adult', 'neonate'];
+    let activeTab = 'adult';
 
     const dailyElements = [
         'maintenanceDaily',
@@ -186,6 +264,74 @@
         'twoXHourly',
     ].map(item => document.getElementById(item));
 
+    /**
+     * Daily volume (mL, ~= kcal) by body weight (kg).
+     * Source: Mathews, Veterinary Emergency + Critical Care, pg 513.
+     */
+    const NEONATE_TABLES = [
+        {
+            label: 'Puppy, weaning–3 mo',
+            points: [
+                [1, 268], [2, 464], [3, 649], [4, 808], [5, 915], [7, 1167], [9, 1394],
+                [11, 1670], [13, 1929], [15, 2179], [17, 2415], [19, 2640], [21, 2856],
+                [23, 3062],
+            ],
+        },
+        {
+            label: 'Puppy, 3–6 mo',
+            points: [
+                [1, 214], [2, 373], [3, 520], [4, 646], [5, 732], [7, 934], [9, 1115],
+                [11, 1336], [13, 1543], [15, 1743], [17, 1932], [19, 2112], [21, 2285],
+                [23, 2450], [25, 2618], [27, 2785], [29, 2945], [31, 3104], [33, 3250],
+                [35, 3422], [37, 3551],
+            ],
+        },
+        {
+            label: 'Kitten, weaning–3 mo',
+            points: [[0.5, 125], [0.75, 188], [1, 250], [1.5, 375], [2, 500]],
+        },
+        {
+            label: 'Kitten, 3–6 mo',
+            points: [
+                [0.5, 65], [0.75, 98], [1, 130], [1.5, 195], [2, 260], [3, 390], [4, 520],
+                [5, 650],
+            ],
+        },
+    ];
+
+    const neonateRows = NEONATE_TABLES.map(table => {
+        const row = document.createElement('tr');
+        const labelCell = document.createElement('td');
+        const min = table.points[0][0];
+        const max = table.points[table.points.length - 1][0];
+        labelCell.innerHTML = `${table.label}<span class="range">${min}–${max} kg</span>`;
+        const dailyCell = document.createElement('td');
+        const hourlyCell = document.createElement('td');
+        row.append(labelCell, dailyCell, hourlyCell);
+        neonateBody.appendChild(row);
+        return { table, dailyCell, hourlyCell };
+    });
+
+    /**
+     * Linearly interpolate the daily volume for the given weight.
+     * Returns null when the weight is outside the table's range (no extrapolation).
+     * @param {number[][]} points sorted [weightKg, dailyMl] pairs
+     * @param {number} weightKg
+     */
+    function interpolate(points, weightKg) {
+        if (weightKg < points[0][0] || weightKg > points[points.length - 1][0]) {
+            return null;
+        }
+        for (let i = 0; i < points.length - 1; i++) {
+            const [x0, y0] = points[i];
+            const [x1, y1] = points[i + 1];
+            if (weightKg <= x1) {
+                return y0 + (y1 - y0) * (weightKg - x0) / (x1 - x0);
+            }
+        }
+        return points[points.length - 1][1];
+    }
+
     function debounce(func, wait) {
         let timeout;
         return (...args) => {
@@ -198,90 +344,122 @@
         };
     }
 
-    /**
-     * @param {string} weight
-     */
-    function updateUrlWithWeight(weight) {
-        const currentPath = window.location.pathname;
-        let newUrl = currentPath;
-        let state = null;
-
-        const numericWeight = parseFloat(weight);
+    function updateUrl() {
+        const params = new URLSearchParams();
+        const numericWeight = parseFloat(weightInput.value);
         if (!isNaN(numericWeight) && numericWeight > 0) {
-            newUrl = `${currentPath}?weight=${numericWeight}`;
-            state = { weight: numericWeight };
+            params.set('weight', numericWeight);
+        }
+        if (activeTab !== 'adult') {
+            params.set('tab', activeTab);
         }
 
-        const currentHrefWithoutHash = window.location.href.split('#')[0];
-        if (newUrl !== currentHrefWithoutHash) {
-            history.replaceState(state, '', newUrl);
+        const query = params.toString();
+        const newUrl = window.location.pathname + (query ? `?${query}` : '');
+        const currentUrl = window.location.pathname + window.location.search;
+        if (newUrl !== currentUrl) {
+            history.replaceState(null, '', newUrl);
         }
     }
 
-    const debouncedUpdateUrl = debounce(updateUrlWithWeight, 400); // 400ms delay
+    const debouncedUpdateUrl = debounce(updateUrl, 400); // 400ms delay
 
     function clearResults() {
         dailyElements.forEach(element => { element.textContent = "-"; });
         hourlyElements.forEach(element => { element.textContent = "-"; });
-        resultsTable.classList.remove("visible");
+        neonateRows.forEach(({ dailyCell, hourlyCell }) => {
+            dailyCell.textContent = "-";
+            hourlyCell.textContent = "-";
+        });
+        adultTable.classList.remove("visible");
+        neonateTable.classList.remove("visible");
     }
 
     /**
-     * @param {string} weightKg
+     * @param {number} weightKg
      * @param {number} scale
      */
     function calculateHydrationRate(weightKg, scale) {
-        const numericWeight = parseFloat(weightKg);
-        if (isNaN(numericWeight) || numericWeight <= 0) {
-            return 0;
-        }
-        return (70 * Math.pow(numericWeight, 0.75) + 20 * numericWeight) * scale;
+        return (70 * Math.pow(weightKg, 0.75) + 20 * weightKg) * scale;
     }
 
     function calculateFluids() {
-        const weightKgRaw = weightInput.value;
-        const weightKg = parseFloat(weightKgRaw);
+        const weightKg = parseFloat(weightInput.value);
 
         // Validate input
         if (isNaN(weightKg) || weightKg <= 0) {
             clearResults();
-            debouncedUpdateUrl('');
+            debouncedUpdateUrl();
             return;
         }
 
         const scales = [1.0, 1.5, 2.0];
 
         for (let i = 0; i < dailyElements.length; i++) {
-            const scale = scales[i];
-            const dailyRate = calculateHydrationRate(weightKg, scale);
+            const dailyRate = calculateHydrationRate(weightKg, scales[i]);
             const hourlyRate = dailyRate / 24;
 
             dailyElements[i].textContent = `${Math.round(dailyRate)} mL`;
             hourlyElements[i].textContent = `${Math.round(hourlyRate)} mL`;
         }
 
-        resultsTable.classList.add('visible');
-        debouncedUpdateUrl(weightKg);
+        neonateRows.forEach(({ table, dailyCell, hourlyCell }) => {
+            const dailyRate = interpolate(table.points, weightKg);
+            if (dailyRate === null) {
+                dailyCell.textContent = "—";
+                hourlyCell.textContent = "—";
+            } else {
+                dailyCell.textContent = `${Math.round(dailyRate)} mL`;
+                hourlyCell.textContent = `${(dailyRate / 24).toFixed(1)} mL`;
+            }
+        });
+
+        adultTable.classList.add('visible');
+        neonateTable.classList.add('visible');
+        debouncedUpdateUrl();
     }
+
+    function focusWeight() {
+        weightInput.focus();
+        weightInput.select();
+    }
+
+    /**
+     * @param {string} tab
+     */
+    function selectTab(tab) {
+        activeTab = TABS.includes(tab) ? tab : 'adult';
+        document.querySelectorAll('.tabs button').forEach(button => {
+            button.setAttribute('aria-selected', String(button.dataset.tab === activeTab));
+        });
+        document.querySelectorAll('[data-tab-panel]').forEach(panel => {
+            panel.hidden = panel.dataset.tabPanel !== activeTab;
+        });
+    }
+
+    document.querySelectorAll('.tabs button').forEach(button => {
+        button.addEventListener('click', () => {
+            selectTab(button.dataset.tab);
+            updateUrl();
+            focusWeight();
+        });
+    });
 
     document.addEventListener('DOMContentLoaded', () => {
         const params = new URLSearchParams(window.location.search);
 
-        if (params.has('weight')) {
-            const weightFromUrl = params.get('weight');
-            const numericWeight = parseFloat(weightFromUrl);
+        selectTab(params.get('tab'));
 
-            // Validate parameter
-            if (!isNaN(numericWeight) && numericWeight > 0) {
-                weightInput.value = numericWeight;
-                calculateFluids();
-            } else {
-                clearResults();
-                updateUrlWithWeight('');
-            }
+        const numericWeight = parseFloat(params.get('weight'));
+        if (!isNaN(numericWeight) && numericWeight > 0) {
+            weightInput.value = numericWeight;
+            calculateFluids();
         } else {
             clearResults();
+            updateUrl();
         }
+
+        focusWeight();
     });
 </script>
 </body>
